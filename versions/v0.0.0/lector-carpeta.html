@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>Lector de Carpeta — Código y Rutas</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #121a2f;
+      --muted: #aab3c5;
+      --text: #e7ecf7;
+      --acc: #6ea8fe;
+      --ok: #3ddc97;
+      --warn: #ffcc66;
+      --bad: #ff6b6b;
+      --border: #253253;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, "Helvetica Neue", Arial, "Noto Sans", "Apple Color Emoji", "Segoe UI Emoji";
+    }
+    header {
+      position: sticky; top: 0; z-index: 10;
+      background: linear-gradient(180deg, #0b1020 0%, #0b1020f0 60%, #0b1020a0 100%);
+      backdrop-filter: blur(6px);
+      border-bottom: 1px solid var(--border);
+    }
+    .container { max-width: 1200px; margin: 0 auto; padding: 16px; }
+    h1 { margin: 0 0 8px; font-size: 18px; }
+    .controls {
+      display: grid; gap: 12px;
+      grid-template-columns: 1fr;
+    }
+    .row {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+      background: var(--panel); border: 1px solid var(--border);
+      padding: 10px; border-radius: 12px;
+    }
+    label { color: var(--muted); font-weight: 600; }
+    input[type="file"] { color: var(--text); }
+    input[type="text"] {
+      background: #0d1530; color: var(--text);
+      border: 1px solid var(--border); border-radius: 10px;
+      padding: 8px 10px; min-width: 260px;
+    }
+    button {
+      background: var(--acc); color: #081024; border: none;
+      padding: 8px 12px; border-radius: 10px; font-weight: 700; cursor: pointer;
+    }
+    button.secondary { background: #24335d; color: var(--text); }
+    button.ghost { background: transparent; border: 1px solid var(--border); color: var(--muted); }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .stats { color: var(--muted); }
+    .progress {
+      height: 6px; background: #0e1633; border-radius: 999px;
+      border: 1px solid var(--border); overflow: hidden;
+    }
+    .bar { height: 100%; width: 0%; background: var(--ok); transition: width .15s ease; }
+    .list { margin-top: 16px; }
+    details.file {
+      border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+      margin-bottom: 10px; background: #0e1531;
+    }
+    summary {
+      list-style: none; cursor: pointer; padding: 10px 12px;
+      display: grid; grid-template-columns: 1fr auto; gap: 8px;
+      align-items: center; user-select: none;
+    }
+    summary::-webkit-details-marker { display: none; }
+    .path { color: var(--muted); word-break: break-all; }
+    .meta { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .content {
+      border-top: 1px solid var(--border);
+      background: #0a1330; padding: 12px;
+    }
+    pre {
+      margin: 0; overflow: auto; max-height: 60vh;
+      background: #0a1330; border-radius: 10px; border: 1px solid var(--border);
+      padding: 12px;
+    }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 12.5px; }
+    .file-actions {
+      display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap;
+    }
+    .tag { background: #21305a; color: var(--muted); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); }
+    .footer-space { height: 24px; }
+    @media (min-width: 720px) {
+      .controls { grid-template-columns: 1fr 1fr; }
+    }
+  </style>
+  <!-- Highlight.js para resaltar código (opcional) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.9.0/styles/atom-one-dark.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/highlight.js@11.9.0/lib/common.min.js"></script>
+</head>
+<body>
+  <header>
+    <div class="container">
+      <h1>📁 Lector de Carpeta — Rutas y Código</h1>
+      <div class="controls">
+        <div class="row">
+          <label for="folder">Carpeta:</label>
+          <input id="folder" type="file" webkitdirectory multiple />
+          <span class="stats" id="rootName"></span>
+        </div>
+        <div class="row">
+          <label for="exts">Extensiones:</label>
+          <input id="exts" type="text" value=".txt,.js,.jsx,.ts,.tsx" />
+          <button id="reload" class="secondary" disabled>Volver a procesar</button>
+          <span class="stats" id="countInfo"></span>
+        </div>
+        <div class="row">
+          <label for="search">Buscar ruta/nombre:</label>
+          <input id="search" type="text" placeholder="e.g. src/components, Login.jsx, services/api" />
+          <button id="expandAll" class="ghost" disabled>Expandir todo</button>
+          <button id="collapseAll" class="ghost" disabled>Colapsar todo</button>
+        </div>
+        <div class="progress"><div class="bar" id="bar"></div></div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="list" class="list"></div>
+    <div class="footer-space"></div>
+  </main>
+
+  <script>
+    const folderInput = document.getElementById('folder');
+    const list = document.getElementById('list');
+    const bar = document.getElementById('bar');
+    const countInfo = document.getElementById('countInfo');
+    const rootName = document.getElementById('rootName');
+    const extsInput = document.getElementById('exts');
+    const reloadBtn = document.getElementById('reload');
+    const searchInput = document.getElementById('search');
+    const expandAllBtn = document.getElementById('expandAll');
+    const collapseAllBtn = document.getElementById('collapseAll');
+
+    let currentFiles = []; // { path, name, size, ext, text, lang }
+    let rawFileList = null;
+
+    function parseExts(str) {
+      return str.split(',')
+        .map(s => s.trim().toLowerCase())
+        .filter(Boolean)
+        .map(s => s.startsWith('.') ? s : '.' + s);
+    }
+
+    function getLangByExt(ext) {
+      switch (ext) {
+        case '.js': case '.jsx': return 'javascript';
+        case '.ts': case '.tsx': return 'typescript';
+        case '.json': return 'json';
+        case '.css': return 'css';
+        case '.html': case '.htm': return 'xml';
+        case '.md': return 'markdown';
+        case '.txt': default: return 'plaintext';
+      }
+    }
+
+    function formatBytes(bytes) {
+      if (bytes === 0) return '0 B';
+      const k = 1024, sizes = ['B','KB','MB','GB','TB'];
+      const i = Math.floor(Math.log(bytes) / Math.log(k));
+      return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+    }
+
+    function updateProgress(done, total) {
+      const pct = total ? Math.round((done / total) * 100) : 0;
+      bar.style.width = pct + '%';
+    }
+
+    function detectRoot(files) {
+      // usa webkitRelativePath para obtener el root
+      const f = [...files].find(x => x.webkitRelativePath && x.webkitRelativePath.includes('/'));
+      if (!f) return '';
+      const first = f.webkitRelativePath.split('/')[0];
+      return first || '';
+    }
+
+    function applySearchFilter() {
+      const q = searchInput.value.toLowerCase().trim();
+      const details = list.querySelectorAll('details.file');
+      let visible = 0;
+      details.forEach(d => {
+        const p = d.dataset.path || '';
+        if (!q || p.toLowerCase().includes(q)) {
+          d.style.display = '';
+          visible++;
+        } else {
+          d.style.display = 'none';
+        }
+      });
+      countInfo.textContent = visible + ' mostrado(s) / ' + currentFiles.length + ' total';
+    }
+
+    expandAllBtn.addEventListener('click', () => {
+      list.querySelectorAll('details.file').forEach(d => d.open = true);
+    });
+    collapseAllBtn.addEventListener('click', () => {
+      list.querySelectorAll('details.file').forEach(d => d.open = false);
+    });
+
+    extsInput.addEventListener('input', () => {
+      reloadBtn.disabled = !rawFileList;
+    });
+
+    reloadBtn.addEventListener('click', () => {
+      if (rawFileList) processFiles(rawFileList);
+    });
+
+    searchInput.addEventListener('input', applySearchFilter);
+
+    folderInput.addEventListener('change', async (ev) => {
+      const files = ev.target.files;
+      if (!files || !files.length) return;
+      rawFileList = files;
+      reloadBtn.disabled = false;
+      rootName.textContent = 'Raíz: ' + (detectRoot(files) || '(carpeta seleccionada)');
+      await processFiles(files);
+    });
+
+    async function processFiles(fileList) {
+      list.innerHTML = '';
+      currentFiles = [];
+      updateProgress(0, 1);
+      const allowExts = new Set(parseExts(extsInput.value));
+      const all = [...fileList];
+
+      // Filtra por extensión, pero conserva ruta
+      const toRead = all.filter(f => {
+        const name = f.name || '';
+        const idx = name.lastIndexOf('.');
+        const ext = idx >= 0 ? name.slice(idx).toLowerCase() : '';
+        return allowExts.has(ext);
+      });
+
+      const total = toRead.length;
+      if (!total) {
+        countInfo.textContent = '0 archivos coinciden con las extensiones';
+        expandAllBtn.disabled = collapseAllBtn.disabled = true;
+        updateProgress(1,1);
+        return;
+      }
+
+      let done = 0;
+      for (const f of toRead) {
+        try {
+          const path = f.webkitRelativePath || f.name;
+          const name = f.name;
+          const size = f.size;
+          const ext = '.' + name.split('.').pop().toLowerCase();
+          const lang = getLangByExt(ext);
+          const text = await f.text();
+          currentFiles.push({ path, name, size, ext, lang, text });
+        } catch (e) {
+          console.error('Error leyendo', f.name, e);
+        } finally {
+          done++;
+          updateProgress(done, total);
+        }
+      }
+
+      // Ordena por ruta alfabética
+      currentFiles.sort((a, b) => a.path.localeCompare(b.path));
+
+      renderList(currentFiles);
+      countInfo.textContent = currentFiles.length + ' archivo(s)';
+      expandAllBtn.disabled = collapseAllBtn.disabled = currentFiles.length === 0;
+      applySearchFilter();
+      // Realza sintaxis después de renderizar
+      if (window.hljs) {
+        document.querySelectorAll('pre code').forEach(block => {
+          window.hljs.highlightElement(block);
+        });
+      }
+    }
+
+    function renderList(items) {
+      const frag = document.createDocumentFragment();
+      items.forEach(file => {
+        const details = document.createElement('details');
+        details.className = 'file';
+        details.dataset.path = file.path;
+
+        const summary = document.createElement('summary');
+        const left = document.createElement('div');
+        const right = document.createElement('div');
+
+        const pathEl = document.createElement('div');
+        pathEl.className = 'path';
+        pathEl.textContent = file.path;
+
+        const tags = document.createElement('div');
+        tags.style.display = 'flex';
+        tags.style.flexWrap = 'wrap';
+        tags.style.gap = '6px';
+        const tagExt = document.createElement('span'); tagExt.className = 'tag'; tagExt.textContent = file.ext;
+        const tagSize = document.createElement('span'); tagSize.className = 'tag'; tagSize.textContent = formatBytes(file.size);
+        tags.appendChild(tagExt); tags.appendChild(tagSize);
+
+        left.appendChild(pathEl);
+        left.appendChild(tags);
+
+        const meta = document.createElement('div');
+        meta.className = 'meta';
+        meta.textContent = 'Click para ver contenido';
+        right.appendChild(meta);
+
+        summary.appendChild(left);
+        summary.appendChild(right);
+
+        const content = document.createElement('div');
+        content.className = 'content';
+
+        const actions = document.createElement('div');
+        actions.className = 'file-actions';
+
+        const copyBtn = document.createElement('button');
+        copyBtn.className = 'secondary';
+        copyBtn.textContent = 'Copiar contenido';
+        copyBtn.addEventListener('click', async (e) => {
+          e.preventDefault(); e.stopPropagation();
+          try {
+            await navigator.clipboard.writeText(file.text);
+            copyBtn.textContent = '¡Copiado!';
+            setTimeout(() => copyBtn.textContent = 'Copiar contenido', 1200);
+          } catch {
+            copyBtn.textContent = 'No se pudo copiar';
+            setTimeout(() => copyBtn.textContent = 'Copiar contenido', 1400);
+          }
+        });
+
+        const copyPathBtn = document.createElement('button');
+        copyPathBtn.className = 'ghost';
+        copyPathBtn.textContent = 'Copiar ruta';
+        copyPathBtn.addEventListener('click', async (e) => {
+          e.preventDefault(); e.stopPropagation();
+          try {
+            await navigator.clipboard.writeText(file.path);
+            copyPathBtn.textContent = 'Ruta copiada';
+            setTimeout(() => copyPathBtn.textContent = 'Copiar ruta', 1200);
+          } catch {}
+        });
+
+        actions.appendChild(copyBtn);
+        actions.appendChild(copyPathBtn);
+
+        const pre = document.createElement('pre');
+        const code = document.createElement('code');
+        code.className = file.lang ? 'language-' + file.lang : '';
+        code.textContent = file.text; // seguro contra inyección
+        pre.appendChild(code);
+
+        content.appendChild(actions);
+        content.appendChild(pre);
+
+        details.appendChild(summary);
+        details.appendChild(content);
+
+        frag.appendChild(details);
+      });
+      list.innerHTML = '';
+      list.appendChild(frag);
+    }
+  </script>
+</body>
+</html>
